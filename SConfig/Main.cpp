@@ -36,5 +36,7 @@ int main() {
 
 	config2.delete_config();
 
+	std::cin.get();
+
 	return 0;
 }

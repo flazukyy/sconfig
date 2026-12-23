@@ -6,7 +6,6 @@
 #include <string>
 #include <ranges>
 #include <compare>
-#include <iostream>
 
 class [[nodiscard]] sconfig_field_not_found final : public std::runtime_error{
 public:
@@ -46,7 +45,6 @@ public:
 	using value_type = _Ty;
 	using reference = _Ty&;
 	using const_reference = const _Ty&;
-	using difference_type = std::ptrdiff_t;
 private:
 	sconfig& _config;
 	const std::string _field_name;
@@ -63,97 +61,99 @@ public:
 	}
 
 	void remove_field() {
-		_config.remove_field(_field_name);
+		_config.remove_field(_field_name); 
 	}
 
-	[[nodiscard]] const_reference get_value() const noexcept {
-		return _value;
-	}
-
-	[[nodiscard]] reference get_value() noexcept {
-		return _value;
+	template <typename _Self>
+	[[nodiscard]] auto&& get_value(this _Self&& self) noexcept {
+		return std::forward_like<_Self>(self._value);
 	}
 
 	[[nodiscard]] const std::string& get_config_path() const noexcept {
-		return _config._path;
-	}
-
-	[[nodiscard]] std::string& get_config_path() noexcept {
-		return _config._path;
+		return _config.get_path();
 	}
 
 	[[nodiscard]] const std::string& get_name() const noexcept {
 		return _field_name;
 	}
 
-	[[nodiscard]] std::string& get_name() noexcept {
-		return _field_name;
-	}
+	//we dont define a operator std::string() or anything because it could conflict with the conversion operator
 
 	sfield& operator=(const_reference val) {
 		set_value(val);
 		return *this;
 	}
 
+	sfield& operator=(const sfield& other) {
+		if (this == &other) return *this;
+
+		set_value(other._value);
+		// allows conversion of types if possible otherwise will cause an error during instantiation
+
+		return *this;
+	}
+
+	sfield(sfield&& other) noexcept :
+		_config{ other._config },
+		_field_name{ std::move(other._field_name) },
+		_value{ std::move(other._value) }
+	{
+	}
+
+	sfield(const sfield&) = delete;
+	// delete reason: copying would make little sense of fields since a field has only one of itself
+	sfield& operator=(sfield&&) noexcept = delete;
+	// delete reason: no reason for a field to become another field
+
 	[[nodiscard]] operator value_type() const noexcept {
 		return _value;
 	}
 
 	[[nodiscard]] bool operator==(const sfield& other) const noexcept {
-		return _field_name == other._field_name && _value == other._value;
+		return _value == other._value;
 	}
 
 	[[nodiscard]] bool operator!=(const sfield& other) const noexcept {
-		return _field_name != other._field_name && _value != other._value;
+		return _value != other._value;
 	}
 
 	[[nodiscard]] bool operator>=(const sfield& other) const noexcept {
-		return _field_name >= other._field_name && _value >= other._value;
+		return _value >= other._value;
 	}
 
 	[[nodiscard]] bool operator<=(const sfield& other) const noexcept {
-		return _field_name <= other._field_name && _value <= other._value;
+		return _value <= other._value;
 	}
 
 	[[nodiscard]] bool operator>(const sfield& other) const noexcept {
-		return _field_name > other._field_name && _value > other._value;
+		return _value > other._value;
 	}
 
 	[[nodiscard]] bool operator<(const sfield& other) const noexcept {
-		return _field_name < other._field_name && _value < other._value;
+		return _value < other._value;
 	}
 
 	[[nodiscard]] auto operator<=>(const sfield& other) const noexcept {
-		return _field_name <=> other._field_name && _value <=> other._value;
+		return _value <=> other._value;
 	}
 
 	friend class sconfig;
 };
 
 class sconfig {
-	const std::string _path;
 	std::fstream _stream;
+	std::string _path;
 
-	void create_new(const std::string& path) {
+	void create_new(const std::filesystem::path& path) {
 		_stream = std::fstream{ path, std::ios::app | std::ios::out | std::ios::in };
 		_stream << "{\n}";
 	}
 public:
-	explicit sconfig(const std::string& path, bool create_if_not_found = false)
-		: _path{ path }, _stream{}
-	{
-		if (!std::filesystem::exists({ path })) {
-			if (create_if_not_found) { create_new(path); return; }
-			else throw std::runtime_error{ path + " not found." };
-		}
-
-		_stream = std::fstream{ path, std::ios::app | std::ios::out | std::ios::in };
-	}
 
 	explicit sconfig(const std::filesystem::path& path, bool create_if_not_found = false)
 		: _path{ path.string() }, _stream{}
 	{
-		if (!std::filesystem::exists({ path })) {
+		if (!std::filesystem::exists(path)) {
 			if (create_if_not_found) { create_new(path.string()); return; }
 			else throw std::runtime_error{ path.string() + " not found." };
 		}
@@ -163,15 +163,28 @@ public:
 
 	template <typename... Args>
 		requires (sconfig_name_and_val_pair<std::remove_cvref_t<Args>> && ...)
-	sconfig(const std::string& path, Args&&... args)
-		: _path{ path }, _stream{}
+	sconfig(const std::filesystem::path& path, Args&&... args)
+		: _path{ path.string() }, _stream{}
 	{
 		if (std::filesystem::exists(path)) return;
 		create_new(path);
 		(add_field(args.first, args.second), ...);
 	}
 
-	static void create_config(const std::string& path) {
+	sconfig(const sconfig&) = delete;
+	// delete reason: configs should not have multiple instances of the same config
+	sconfig& operator=(const sconfig&) = delete;
+	// delete reason: assignment does not make sense for configs
+	sconfig& operator=(sconfig&&) noexcept = delete;
+	// delete reason: assignment does not make sense for configs
+
+	sconfig(sconfig&& other) noexcept :
+		_path{ std::move(other._path) }, //fix
+		_stream{ std::move(other._stream) }
+	{
+	}
+
+	static void create_config(const std::filesystem::path& path) {
 		if (std::filesystem::exists(path)) return;
 
 		std::ofstream stream = std::ofstream{ path };
@@ -180,25 +193,22 @@ public:
 
 	template <typename... Args>
 		requires (sconfig_name_and_val_pair<std::remove_cvref_t<Args>> && ...)
-	static void create_config(const std::string& path, Args&&... args) {
+	static void create_config(const std::filesystem::path& path, Args&&... args) {
 		sconfig tmp{ path, std::forward<Args>(args)... };
 	}
 
-	static void delete_config(const std::string& path) {
-		std::filesystem::remove({ path });
+	static void delete_config(const std::filesystem::path& path) {
+		std::filesystem::remove(path);
 	}
 
 	static void delete_config(sconfig& config) {
 		config._stream = {};
-		std::filesystem::remove({ config._path });
+		// if config has a handle on the file it the OS will throw and error.
+		std::filesystem::remove(config._path);
 	}
 
-	[[nodiscard]] static bool config_exists(const std::string& path) {
-		return std::filesystem::exists({ path });
-	}
-
-	[[nodiscard]] static bool config_exists(const sconfig& config) {
-		return std::filesystem::exists({ config._path });
+	[[nodiscard]] static bool config_exists(const std::filesystem::path& path) {
+		return std::filesystem::exists(path);
 	}
 
 	[[nodiscard]] bool field_exists(const std::string& field_name) {
@@ -390,17 +400,14 @@ public:
 		return sfield<_Ty>{ *this, field_name, field_get_value<_Ty>(field_name) };
 	}
 
-	[[nodiscard]] std::filesystem::path get_path() const noexcept {
-		return { _path };
+	[[nodiscard]] const std::string& get_path() const noexcept {
+		return _path;
 	}
 
 	[[nodiscard]] operator const char* () const noexcept {
 		return _path.c_str();
 	}
-
-	[[nodiscard]] operator std::filesystem::path() const {
-		return _path;
-	}
+	//avoids weird type issues that would be caused by std::string() or std::filesystem::path()
 
 	[[nodiscard]] bool operator==(const sconfig& other) const noexcept {
 		return _path == other._path;
